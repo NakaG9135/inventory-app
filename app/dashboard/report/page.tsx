@@ -5,6 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
 import { usePermissions } from "@/components/PermissionsProvider";
 import { LEVEL_OPERATE } from "@/lib/permissions";
+import { rankByMatch, matchKey } from "@/lib/fuzzyMatch";
 
 interface InventoryItem {
   id: string;
@@ -193,8 +194,10 @@ function ReportForm() {
   const toggleVehicle = (number: string) =>
     setVehicles((v) => v.includes(number) ? v.filter((x) => x !== number) : [...v, number]);
   const addCustomVehicle = () => {
-    const name = customVehicle.trim();
-    if (!name) return;
+    const typed = customVehicle.trim();
+    if (!typed) return;
+    // 書き方の違いだけで登録済みと同じなら登録済みの表記にそろえる
+    const name = registeredVehicles.find((n) => matchKey(n) === matchKey(typed)) ?? typed;
     if (!vehicles.includes(name)) setVehicles((v) => [...v, name]);
     setCustomVehicle("");
   };
@@ -204,8 +207,9 @@ function ReportForm() {
   const toggleWorker = (name: string) =>
     setWorkers((w) => w.includes(name) ? w.filter((x) => x !== name) : [...w, name]);
   const addCustomWorker = () => {
-    const name = customWorker.trim();
-    if (!name) return;
+    const typed = customWorker.trim();
+    if (!typed) return;
+    const name = rosterWorkers.find((n) => matchKey(n) === matchKey(typed)) ?? typed;
     if (!workers.includes(name)) setWorkers((w) => [...w, name]);
     setCustomWorker("");
   };
@@ -237,16 +241,17 @@ function ReportForm() {
       ...x, materials: x.materials.map((m) => m.key === matKey ? { ...m, ...patch } : m),
     }));
 
+  // 部材検索：含むものに加えて、ひらがな/カタカナ・全角/半角の違いや1文字違い（手書きの読み違いなど）も候補に出す
   const filteredItems = (search: string) => {
     if (!search.trim()) return [];
-    const q = search.toLowerCase();
-    return inventoryItems.filter(
-      (i) =>
-        i.type?.toLowerCase().includes(q) ||
-        i.maker?.toLowerCase().includes(q) ||
-        i.detail?.toLowerCase().includes(q)
-    );
+    return rankByMatch(search, inventoryItems, (i) => [
+      i.detail, i.type, i.maker, `${i.type}${i.maker}${i.detail}`, `${i.type}${i.detail}`,
+    ], 50);
   };
+
+  // 名簿・登録車両から「これですか？」候補（すでに選んだものは除く）
+  const workerSuggestions = rankByMatch(customWorker, rosterWorkers.filter((n) => !workers.includes(n)), (n) => [n], 5);
+  const vehicleSuggestions = rankByMatch(customVehicle, registeredVehicles.filter((n) => !vehicles.includes(n)), (n) => [n], 5);
 
   const openNewItemModal = (groupKey: number, matKey: number, search: string) => {
     setNewItemType("");
@@ -671,16 +676,14 @@ function ReportForm() {
               placeholder="現場名を入力" autoComplete="off"
               className="border rounded p-2 w-full" />
             {showSiteSuggest && siteName.trim() && (() => {
-              const suggestions = pastSiteNames.filter((s) => {
-                const matchName = s.toLowerCase().includes(siteName.trim().toLowerCase());
-                if (companyName.trim()) {
-                  const co = siteCompanyMap[s] || "";
-                  return matchName && co.toLowerCase().includes(companyName.trim().toLowerCase());
-                }
-                return matchName;
-              });
+              const inCompany = companyName.trim()
+                ? pastSiteNames.filter((s) => (siteCompanyMap[s] || "").toLowerCase().includes(companyName.trim().toLowerCase()))
+                : pastSiteNames;
+              const suggestions = rankByMatch(siteName, inCompany, (s) => [s], 30)
+                .filter((s) => s !== siteName.trim());
               return suggestions.length > 0 ? (
                 <ul className="absolute z-10 bg-white border rounded shadow-lg w-full max-h-40 overflow-y-auto mt-1">
+                  <li className="px-3 pt-1.5 text-xs text-gray-400">これですか？</li>
                   {suggestions.map((s) => (
                     <li key={s}>
                       <button
@@ -755,6 +758,18 @@ function ReportForm() {
             追加
           </button>
         </div>
+        {vehicleSuggestions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 mt-2">
+            <span className="text-xs text-gray-500">これですか？</span>
+            {vehicleSuggestions.map((n) => (
+              <button key={n} type="button"
+                onClick={() => { toggleVehicle(n); setCustomVehicle(""); }}
+                className="text-sm bg-yellow-50 hover:bg-yellow-100 border border-yellow-300 rounded-full px-3 py-1">
+                {n}
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* 作業員 */}
@@ -795,6 +810,18 @@ function ReportForm() {
             追加
           </button>
         </div>
+        {workerSuggestions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 mt-2">
+            <span className="text-xs text-gray-500">これですか？</span>
+            {workerSuggestions.map((n) => (
+              <button key={n} type="button"
+                onClick={() => { toggleWorker(n); setCustomWorker(""); }}
+                className="text-sm bg-yellow-50 hover:bg-yellow-100 border border-yellow-300 rounded-full px-3 py-1">
+                {n}
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* 使用部材（グループ別） */}
