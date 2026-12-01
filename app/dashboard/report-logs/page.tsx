@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
 import { usePermissions } from "@/components/PermissionsProvider";
-import { LEVEL_EDIT, LEVEL_OPERATE } from "@/lib/permissions";
+import { LEVEL_EDIT, LEVEL_OPERATE, LEVEL_VIEW } from "@/lib/permissions";
 import * as XLSX from "xlsx";
 import EditReportModal from "./EditReportModal";
 
@@ -48,7 +48,7 @@ interface ReportEdit {
   edited_at: string;
 }
 
-// 操作権限の人が自分の日報を修正できる期間（DB の can_edit_daily_report / edit_daily_report と同じ）
+// 閲覧・操作権限の人が自分の日報を修正できる期間（DB の can_edit_daily_report / edit_daily_report と同じ）
 const OPERATOR_EDIT_MS = 3 * 24 * 60 * 60 * 1000;
 
 const fmtDateTime = (iso: string) =>
@@ -63,7 +63,7 @@ export default function ReportLogsPage() {
   const [filterWorker, setFilterWorker] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const { can } = usePermissions();
-  // 操作: Excel出力・自分の日報を登録から3日以内なら修正 / 編集: どの日報も修正
+  // 閲覧・操作: 自分の日報を登録から3日以内なら修正（操作は Excel出力も） / 編集: どの日報も修正
   const canExport = can("report_logs", LEVEL_OPERATE);
   const canEditAll = can("report_logs", LEVEL_EDIT);
   const [myId, setMyId] = useState<string | null>(null);
@@ -77,7 +77,7 @@ export default function ReportLogsPage() {
 
   const editDeadline = (r: Report) => new Date(r.confirmed_at || r.created_at).getTime() + OPERATOR_EDIT_MS;
   const canEditReport = (r: Report) =>
-    canEditAll || (canExport && !!myId && r.user_id === myId && editDeadline(r) > now);
+    canEditAll || (can("report_logs", LEVEL_VIEW) && !!myId && r.user_id === myId && editDeadline(r) > now);
   const [showFilterSiteSuggest, setShowFilterSiteSuggest] = useState(false);
 
   // Excel出力用

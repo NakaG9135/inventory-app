@@ -55,7 +55,7 @@ export const PAGES: PageDef[] = [
   { key: "report", label: "日報", href: "/dashboard/report",
     levels: { view: "入力画面を見る", operate: "日報の作成・一時保存・登録", edit: "操作と同じ" } },
   { key: "report_logs", label: "日報ログ", href: "/dashboard/report-logs",
-    levels: { view: "日報を見る（操作の人の修正履歴も見える）", operate: "Excel出力・自分の日報を登録から3日以内なら修正", edit: "Excel出力・すべての日報の修正（全項目）・編集の人の修正履歴も見る" } },
+    levels: { view: "日報を見る・自分の日報を登録から3日以内なら修正（閲覧・操作の人の修正履歴も見える）", operate: "閲覧に加えてExcel出力", edit: "Excel出力・すべての日報の修正（全項目）・編集の人の修正履歴も見る" } },
   { key: "material_prices", label: "材料単価", href: "/dashboard/material-prices",
     levels: { view: "単価を見る", operate: "Excel取込・手動追加", edit: "削除・重複/類似の整理" } },
   { key: "quotes", label: "見積り作成", href: "/dashboard/material-prices/quote",
