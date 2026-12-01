@@ -29,7 +29,8 @@ export type PageKey =
   | "workers"
   | "settings"
   | "permissions"
-  | "operation_logs";
+  | "operation_logs"
+  | "inventory_lock";
 
 export type PageDef = {
   key: PageKey;
@@ -37,6 +38,8 @@ export type PageDef = {
   href: string;
   // 閲覧・操作・編集でそれぞれ何ができるか（権限管理画面に表示）
   levels: { view: string; operate: string; edit: string };
+  // ページではなく機能の権限（サイドバーやURLの判定には使わない）
+  featureOnly?: boolean;
 };
 
 // サイドバーの並び順もこの順
@@ -73,10 +76,12 @@ export const PAGES: PageDef[] = [
     levels: { view: "権限を見る", operate: "アカウントのプリセット割当・個別設定", edit: "プリセットの中身の変更も" } },
   { key: "operation_logs", label: "操作ログ", href: "/dashboard/operation-logs",
     levels: { view: "操作ログを見る", operate: "閲覧と同じ", edit: "閲覧と同じ" } },
+  { key: "inventory_lock", label: "在庫の個数ロック", href: "/dashboard/inventory", featureOnly: true,
+    levels: { view: "なし（🔒 は全員に見えます）", operate: "在庫一覧で個数ロック・解除", edit: "操作と同じ" } },
 ];
 
 // 社長だけが他の人に許可できるページ（社長以外は変更不可）
-export const PROTECTED_PAGE_KEYS: PageKey[] = ["permissions", "operation_logs"];
+export const PROTECTED_PAGE_KEYS: PageKey[] = ["permissions", "operation_logs", "inventory_lock"];
 
 // 権限管理の対象外で、社長だけが開けるページ（他の人には存在自体を見せない）
 export const SUPER_ADMIN_ONLY_PATHS = ["/dashboard/employees"];
@@ -90,7 +95,7 @@ export const ALWAYS_ALLOWED_PATHS = ["/dashboard/profile"];
 export function pageKeyForPath(pathname: string): PageKey | null {
   if (pathname.startsWith("/dashboard/report-drafts")) return "report";
   if (pathname.startsWith("/dashboard/report-logs")) return "report_logs";
-  const page = PAGES.filter((p) => pathname === p.href || pathname.startsWith(p.href + "/")).sort(
+  const page = PAGES.filter((p) => !p.featureOnly).filter((p) => pathname === p.href || pathname.startsWith(p.href + "/")).sort(
     (a, b) => b.href.length - a.href.length,
   )[0];
   return page ? page.key : null;

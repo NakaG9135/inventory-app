@@ -26,11 +26,13 @@ interface ManagerModal {
 }
 
 export default function InventoryPage() {
-  const { can, isSuperAdmin } = usePermissions();
+  const { can } = usePermissions();
   const canOperate = can("inventory", LEVEL_OPERATE);
+  // 権限管理の「在庫の個数ロック」が操作以上の人だけ（初期値は社長だけ）
+  const canLock = can("inventory_lock", LEVEL_OPERATE);
   const [lockBusyId, setLockBusyId] = useState<string | null>(null);
 
-  // 個数ロックの切り替え（社長のアカウントだけ。DB側でも社長以外は拒否される）
+  // 個数ロックの切り替え（DB側でも権限のない人は拒否される）
   const toggleQuantityLock = async (item: any) => {
     const next = !item.quantity_locked;
     const label = `${item.type}　${item.maker}　${item.detail}`;
@@ -713,7 +715,7 @@ export default function InventoryPage() {
             <th className="border px-3 py-2 text-center whitespace-nowrap w-1">単位</th>
             <th className="border px-3 py-2 text-center whitespace-nowrap w-1">在庫数</th>
             {canOperate && <th className="border px-3 py-2 text-center w-1">操作</th>}
-            {isSuperAdmin && <th className="border px-3 py-2 text-center whitespace-nowrap w-1">個数ロック</th>}
+            {canLock && <th className="border px-3 py-2 text-center whitespace-nowrap w-1">個数ロック</th>}
           </tr>
         </thead>
         <tbody>
@@ -746,7 +748,7 @@ export default function InventoryPage() {
                 )}
               </td>
               )}
-              {isSuperAdmin && (
+              {canLock && (
               <td className="border px-3 py-2 text-center w-1">
                 <button
                   onClick={() => toggleQuantityLock(item)}

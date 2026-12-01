@@ -36,7 +36,7 @@ export default function PermissionGate({ children }: { children: React.ReactNode
 
   if (allowed) return <>{children}</>;
 
-  const available = PAGES.filter((p) => can(p.key, LEVEL_VIEW));
+  const available = PAGES.filter((p) => !p.featureOnly && can(p.key, LEVEL_VIEW));
   return (
     <div className="max-w-xl mx-auto mt-10 bg-white border rounded-lg p-6 text-center">
       <p className="text-lg font-bold mb-2">このページを表示する権限がありません</p>

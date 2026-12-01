@@ -16,7 +16,7 @@ interface Item {
   quantity_locked?: boolean;
 }
 
-const LOCK_NOTE = "この商品は個数ロック中のため、数量は変えられません（解除は社長のアカウントから在庫一覧で行えます）";
+const LOCK_NOTE = "この商品は個数ロック中のため、数量は変えられません（解除は在庫一覧から、個数ロックの権限がある人が行えます）";
 
 export default function MasterPage() {
   const { can } = usePermissions();
