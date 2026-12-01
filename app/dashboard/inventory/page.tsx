@@ -35,8 +35,8 @@ export default function InventoryPage() {
     const next = !item.quantity_locked;
     const label = `${item.type}　${item.maker}　${item.detail}`;
     const message = next
-      ? `「${label}」の個数をロックしますか？\n\nロック中は、入出庫・材料確保・日報・在庫マスタのどこから操作しても在庫数は ${item.quantity}${item.unit || ""} のまま変わりません。`
-      : `「${label}」の個数ロックを解除しますか？\n\n解除すると、入出庫などで在庫数が変わるようになります。`;
+      ? `「${label}」の個数をロックしますか？\n\nロック中は入出庫・材料確保ができなくなり、日報や在庫マスタから操作しても在庫数は ${item.quantity}${item.unit || ""} のまま変わりません。`
+      : `「${label}」の個数ロックを解除しますか？\n\n解除すると、入出庫ができるようになり、在庫数も変わるようになります。`;
     if (!confirm(message)) return;
     setLockBusyId(item.id);
     const { error } = await supabase.from("inventory").update({ quantity_locked: next }).eq("id", item.id);
@@ -102,6 +102,18 @@ export default function InventoryPage() {
     fetchWorkers();
   }, []);
 
+  // 開いている間に社長がロックした場合に備えて、操作の直前にDBで確認する
+  const isLockedNow = async (itemId: string) => {
+    const { data } = await supabase.from("inventory").select("quantity_locked").eq("id", itemId).single();
+    if (data?.quantity_locked) {
+      alert("この商品は個数ロック中のため、入庫・出庫・材料確保はできません。");
+      setOpModal(null);
+      fetchItems();
+      return true;
+    }
+    return false;
+  };
+
   const [ioManagerModal, setIoManagerModal] = useState<{ change: number } | null>(null);
   const [ioManagerName, setIoManagerName] = useState("");
 
@@ -109,6 +121,7 @@ export default function InventoryPage() {
     if (!opModal) return;
     const { itemId, quantity, siteName } = opModal;
     if (quantity <= 0 || !siteName.trim()) return;
+    if (await isLockedNow(itemId)) return;
 
     // 現場リスト照合
     const { data: existingSite } = await supabase
@@ -151,6 +164,8 @@ export default function InventoryPage() {
     if (!opModal) return;
     const { itemId, quantity, siteName } = opModal;
     if (quantity <= 0 || !siteName.trim()) return;
+
+    if (await isLockedNow(itemId)) return;
 
     const { data: userData } = await supabase.auth.getUser();
     if (!userData?.user) {
@@ -207,6 +222,8 @@ export default function InventoryPage() {
       alert("当月の場合は日の入力も必須です");
       return;
     }
+
+    if (await isLockedNow(itemId)) return;
 
     const plannedDate = `${plannedYear}-${plannedMonth.padStart(2, "0")}${plannedDay ? "-" + plannedDay.padStart(2, "0") : ""}`;
 
@@ -308,6 +325,8 @@ export default function InventoryPage() {
       .eq("planned_date", plannedDate)
       .single();
 
+    if (await isLockedNow(itemId)) return;
+
     let reserveItemId: string;
 
     if (existing) {
@@ -392,7 +411,7 @@ export default function InventoryPage() {
     : [];
 
   const opItem = opModal ? items.find((i) => i.id === opModal.itemId) : null;
-  const canSubmit = opModal ? opModal.quantity > 0 && !!opModal.siteName.trim() : false;
+  const canSubmit = opModal ? opModal.quantity > 0 && !!opModal.siteName.trim() && !opItem?.quantity_locked : false;
 
   return (
     <div className="p-6">
@@ -488,7 +507,7 @@ export default function InventoryPage() {
               </div>
               {opItem?.quantity_locked && (
                 <p className="mt-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded p-2">
-                  🔒 この商品は個数ロック中です。入庫・出庫・材料確保をしても在庫数は {opItem.quantity} {opItem.unit} のまま変わりません（入出庫の記録だけ残ります）。
+                  🔒 この商品は個数ロック中のため、入庫・出庫・材料確保はできません。
                 </p>
               )}
             </div>
@@ -710,12 +729,21 @@ export default function InventoryPage() {
               </td>
               {canOperate && (
               <td className="border px-3 py-2 text-center w-1">
+                {item.quantity_locked ? (
+                  <span
+                    title="個数ロック中のため入出庫できません"
+                    className="inline-block bg-gray-200 text-gray-500 px-3 py-1.5 rounded text-sm font-bold whitespace-nowrap cursor-not-allowed"
+                  >
+                    🔒 ロック中
+                  </span>
+                ) : (
                 <button
                   onClick={() => setOpModal({ itemId: item.id, quantity: 0, companyName: "", siteName: "", siteConfirmPending: false, plannedYear: "", plannedMonth: "", plannedDay: "" })}
                   className="bg-blue-500 hover:bg-blue-600 text-white px-3 py-1.5 rounded text-sm font-bold whitespace-nowrap"
                 >
                   入出庫
                 </button>
+                )}
               </td>
               )}
               {isSuperAdmin && (
