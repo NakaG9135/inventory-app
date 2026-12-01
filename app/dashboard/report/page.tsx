@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { usePermissions } from "@/components/PermissionsProvider";
 import { LEVEL_OPERATE } from "@/lib/permissions";
 import { rankByMatch, matchKey } from "@/lib/fuzzyMatch";
+import { useHandwritingInput } from "@/components/HandwritingInput";
 
 interface InventoryItem {
   id: string;
@@ -47,6 +48,7 @@ function ReportForm() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const draftId = searchParams.get("draft");
+  const hw = useHandwritingInput("report");
 
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
   const [pastSiteNames, setPastSiteNames] = useState<string[]>([]);
@@ -606,13 +608,23 @@ function ReportForm() {
   }
 
   return (
-    <div className="p-6 max-w-3xl">
-      <div className="flex items-center gap-3 mb-6">
+    <div className={`p-6 max-w-3xl ${hw.padOpen ? "pb-[420px]" : ""}`}>
+      <div className="flex items-center gap-3 mb-6 flex-wrap">
         <h1 className="text-xl font-bold">{draftId ? "日報（下書き編集）" : "日報入力"}</h1>
         {draftId && (
           <span className="bg-yellow-100 text-yellow-700 text-xs px-2 py-1 rounded font-medium">下書き</span>
         )}
+        <span className="flex-1" />
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-gray-500">入力方法</span>
+          {hw.toggle}
+        </div>
       </div>
+      {hw.enabled && !hw.padOpen && (
+        <p className="text-xs text-blue-600 bg-blue-50 border border-blue-100 rounded px-3 py-2 -mt-4 mb-4">
+          手書きモードです。文字を入れたい欄を押すと、画面の下に書く枠が出ます。
+        </p>
+      )}
 
       {/* 基本情報 */}
       <section className="bg-white border rounded-lg p-4 mb-4">
@@ -656,6 +668,7 @@ function ReportForm() {
           <div className="relative">
             <label className="text-xs text-gray-500 block mb-1">現場名 *</label>
             <input type="text" value={siteName}
+              {...hw.bind("site", "現場名", siteName, (v) => { setSiteName(v); setShowSiteSuggest(true); })}
               onChange={(e) => {
                 const val = e.target.value;
                 setSiteName(val);
@@ -749,6 +762,7 @@ function ReportForm() {
         )}
         <div className="flex gap-2 min-w-0 mt-3">
           <input type="text" value={customVehicle}
+            {...hw.bind("vehicle", "車両（直接入力）", customVehicle, setCustomVehicle)}
             onChange={(e) => setCustomVehicle(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && addCustomVehicle()}
             placeholder="リース車両等を直接入力"
@@ -801,6 +815,7 @@ function ReportForm() {
         )}
         <div className="flex gap-2 min-w-0">
           <input type="text" value={customWorker}
+            {...hw.bind("worker", "作業員（直接入力）", customWorker, setCustomWorker)}
             onChange={(e) => setCustomWorker(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && addCustomWorker()}
             placeholder="名簿にない場合は直接入力"
@@ -845,6 +860,7 @@ function ReportForm() {
                 <input
                   type="text"
                   value={group.label}
+                  {...hw.bind(`label-${group.groupKey}`, "工区・場所名", group.label, (v) => updateGroupLabel(group.groupKey, v))}
                   onChange={(e) => updateGroupLabel(group.groupKey, e.target.value)}
                   placeholder="工区・場所名（必須 ない場合「なし」と記入）"
                   className="border rounded p-2 flex-1 min-w-0 bg-white"
@@ -864,6 +880,8 @@ function ReportForm() {
                       <input
                         type="text"
                         value={row.search}
+                        {...hw.bind(`search-${group.groupKey}-${row.key}`, "部材の検索", row.search,
+                          (v) => updateMatInGroup(group.groupKey, row.key, { search: v, showDropdown: true, item: null }))}
                         onChange={(e) => updateMatInGroup(group.groupKey, row.key, { search: e.target.value, showDropdown: true, item: null })}
                         onFocus={() => updateMatInGroup(group.groupKey, row.key, { showDropdown: true })}
                         onBlur={() => setTimeout(() => {
@@ -928,6 +946,8 @@ function ReportForm() {
                         </div>
                         <div className="mt-1">
                           <input type="text" value={row.note}
+                            {...hw.bind(`note-${group.groupKey}-${row.key}`, "部材の備考", row.note,
+                              (v) => updateMatInGroup(group.groupKey, row.key, { note: v }))}
                             onChange={(e) => updateMatInGroup(group.groupKey, row.key, { note: e.target.value })}
                             placeholder="備考（任意）"
                             className="border rounded p-1.5 w-full text-xs text-gray-600" />
@@ -956,6 +976,7 @@ function ReportForm() {
         <h2 className="text-sm font-semibold text-gray-500 mb-3">作業内容</h2>
         <textarea
           value={workDescription}
+          {...hw.bind("description", "作業内容", workDescription, setWorkDescription)}
           onChange={(e) => setWorkDescription(e.target.value)}
           placeholder="作業内容、通達事項等を入力してください"
           rows={5}
@@ -983,6 +1004,8 @@ function ReportForm() {
       </p>
       </>
       )}
+
+      {hw.pad}
 
       {/* 新規部材登録モーダル */}
       {newItemModal && canOperate && (
