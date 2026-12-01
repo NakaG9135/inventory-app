@@ -13,7 +13,10 @@ interface Item {
   detail: string;
   unit: string;
   quantity: number;
+  quantity_locked?: boolean;
 }
+
+const LOCK_NOTE = "この商品は個数ロック中のため、数量は変えられません（解除は在庫一覧から、個数ロックの権限がある人が行えます）";
 
 export default function MasterPage() {
   const { can } = usePermissions();
@@ -83,6 +86,10 @@ export default function MasterPage() {
 
   // 数量加算
   const mergeItem = async (target: Item, qty: number) => {
+    if (target.quantity_locked) {
+      alert(LOCK_NOTE);
+      return;
+    }
     setLoading(true);
     const { error } = await supabase
       .from("inventory")
@@ -129,7 +136,12 @@ export default function MasterPage() {
       alert("詳細と単位は必須です");
       return;
     }
-    const { error } = await supabase.from("inventory").update(editForm).eq("id", id);
+    const target = items.find((i) => i.id === id);
+    // 個数ロック中は数量を送らない（DB側でも数量の変更は取り消される）
+    const payload = target?.quantity_locked
+      ? { type: editForm.type, maker: editForm.maker, detail: editForm.detail, unit: editForm.unit }
+      : editForm;
+    const { error } = await supabase.from("inventory").update(payload).eq("id", id);
     if (error) {
       console.error(error);
       alert("更新に失敗しました");
@@ -141,6 +153,10 @@ export default function MasterPage() {
 
   // 削除
   const deleteItem = async (id: string) => {
+    if (items.find((i) => i.id === id)?.quantity_locked) {
+      alert("個数ロック中の商品は削除できません。先に在庫一覧でロックを解除してください。");
+      return;
+    }
     if (!confirm("本当に削除しますか？")) return;
     const { error } = await supabase.from("inventory").delete().eq("id", id);
     if (error) {
@@ -459,13 +475,15 @@ export default function MasterPage() {
                     <td className="border px-3 py-1">{item.maker}</td>
                     <td className="border px-3 py-1">{item.detail}</td>
                     <td className="border px-3 py-1 text-center">{item.unit}</td>
-                    <td className="border px-3 py-1 text-center font-bold">{item.quantity}</td>
+                    <td className="border px-3 py-1 text-center font-bold">{item.quantity}{item.quantity_locked && " 🔒"}</td>
                     <td className="border px-3 py-1 text-center">
                       <button
                         onClick={() => mergeItem(item, pendingForm.quantity)}
-                        className="bg-blue-500 hover:bg-blue-600 text-white px-3 py-1 rounded text-xs"
+                        disabled={!!item.quantity_locked}
+                        title={item.quantity_locked ? LOCK_NOTE : undefined}
+                        className="bg-blue-500 hover:bg-blue-600 text-white px-3 py-1 rounded text-xs disabled:opacity-40 disabled:cursor-not-allowed"
                       >
-                        これに +{pendingForm.quantity} 加算
+                        {item.quantity_locked ? "個数ロック中" : `これに +${pendingForm.quantity} 加算`}
                       </button>
                     </td>
                   </tr>
@@ -540,7 +558,9 @@ export default function MasterPage() {
                 <td className="border px-2 py-1 whitespace-nowrap w-1">
                   <input type="number" value={editForm.quantity}
                     onChange={(e) => setEditForm({ ...editForm, quantity: parseInt(e.target.value) || 0 })}
-                    className="border rounded p-1 w-full text-sm text-center" />
+                    disabled={!!item.quantity_locked}
+                    title={item.quantity_locked ? LOCK_NOTE : undefined}
+                    className="border rounded p-1 w-full text-sm text-center disabled:bg-gray-100 disabled:text-gray-500" />
                 </td>
                 <td className="border px-2 py-1 text-center space-x-1 w-36">
                   <button onClick={() => saveEdit(item.id)}
@@ -555,13 +575,18 @@ export default function MasterPage() {
                 <td className="border px-3 py-2 whitespace-nowrap w-1">{item.maker}</td>
                 <td className="border px-3 py-2 whitespace-nowrap w-1">{item.detail}</td>
                 <td className="border px-3 py-2 text-center whitespace-nowrap w-1">{item.unit}</td>
-                <td className="border px-3 py-2 text-center font-bold whitespace-nowrap w-1">{item.quantity}</td>
+                <td className="border px-3 py-2 text-center font-bold whitespace-nowrap w-1">
+                  {item.quantity}
+                  {item.quantity_locked && <span title={LOCK_NOTE} className="ml-1">🔒</span>}
+                </td>
                 {canEdit && (
                 <td className="border px-3 py-2 text-center space-x-1 w-36">
                   <button onClick={() => startEdit(item)}
                     className="bg-yellow-400 hover:bg-yellow-500 text-white px-2 py-1 rounded text-xs">編集</button>
                   <button onClick={() => deleteItem(item.id)}
-                    className="bg-red-500 hover:bg-red-600 text-white px-2 py-1 rounded text-xs">削除</button>
+                    disabled={!!item.quantity_locked}
+                    title={item.quantity_locked ? "個数ロック中の商品は削除できません" : undefined}
+                    className="bg-red-500 hover:bg-red-600 text-white px-2 py-1 rounded text-xs disabled:opacity-40 disabled:cursor-not-allowed">削除</button>
                 </td>
                 )}
               </tr>

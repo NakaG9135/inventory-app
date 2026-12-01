@@ -13,6 +13,7 @@ interface InventoryItem {
   detail: string;
   unit: string;
   quantity: number;
+  quantity_locked?: boolean;
 }
 
 interface MaterialRow {
@@ -867,7 +868,7 @@ function ReportForm() {
                                 >
                                   <span className="font-medium">{item.detail}</span>
                                   <span className="text-xs text-gray-400 ml-2">（{item.type} / {item.maker}）</span>
-                                  <span className="text-xs text-gray-400 ml-1">在庫: {item.quantity}{item.unit}</span>
+                                  <span className="text-xs text-gray-400 ml-1">在庫: {item.quantity}{item.unit}{item.quantity_locked && " 🔒"}</span>
                                 </button>
                               </li>
                             ))}
