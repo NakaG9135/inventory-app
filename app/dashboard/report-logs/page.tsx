@@ -6,9 +6,11 @@ import { supabase } from "@/lib/supabaseClient";
 import { usePermissions } from "@/components/PermissionsProvider";
 import { LEVEL_EDIT, LEVEL_OPERATE } from "@/lib/permissions";
 import * as XLSX from "xlsx";
+import EditReportModal from "./EditReportModal";
 
 interface ReportMaterial {
   id: string;
+  item_id: string | null;
   quantity: number;
   group_index: number | null;
   note: string;
@@ -31,10 +33,26 @@ interface Report {
   work_description: string | null;
   material_group_labels: string[] | null;
   created_at: string;
+  confirmed_at: string | null;
   user_id: string;
   status: string;
   daily_report_materials: ReportMaterial[];
 }
+
+interface ReportEdit {
+  id: string;
+  report_id: string;
+  editor_name: string;
+  editor_level: number;
+  changes: string;
+  edited_at: string;
+}
+
+// 操作権限の人が自分の日報を修正できる期間（DB の can_edit_daily_report / edit_daily_report と同じ）
+const OPERATOR_EDIT_MS = 3 * 24 * 60 * 60 * 1000;
+
+const fmtDateTime = (iso: string) =>
+  new Date(iso).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 export default function ReportLogsPage() {
   const router = useRouter();
@@ -45,9 +63,21 @@ export default function ReportLogsPage() {
   const [filterWorker, setFilterWorker] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const { can } = usePermissions();
-  // 操作: Excel出力 / 編集: 会社名の修正
+  // 操作: Excel出力・自分の日報を登録から3日以内なら修正 / 編集: どの日報も修正
   const canExport = can("report_logs", LEVEL_OPERATE);
-  const canEditCompany = can("report_logs", LEVEL_EDIT);
+  const canEditAll = can("report_logs", LEVEL_EDIT);
+  const [myId, setMyId] = useState<string | null>(null);
+  const [edits, setEdits] = useState<Record<string, ReportEdit[]>>({});
+  const [editingReport, setEditingReport] = useState<Report | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => setMyId(data.session?.user.id ?? null));
+  }, []);
+
+  const editDeadline = (r: Report) => new Date(r.confirmed_at || r.created_at).getTime() + OPERATOR_EDIT_MS;
+  const canEditReport = (r: Report) =>
+    canEditAll || (canExport && !!myId && r.user_id === myId && editDeadline(r) > now);
   const [showFilterSiteSuggest, setShowFilterSiteSuggest] = useState(false);
 
   // Excel出力用
@@ -57,8 +87,6 @@ export default function ReportLogsPage() {
   const [pastSiteNames, setPastSiteNames] = useState<string[]>([]);
   const [showExportSiteSuggest, setShowExportSiteSuggest] = useState(false);
   const [registeredCompanies, setRegisteredCompanies] = useState<string[]>([]);
-  const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
-  const [editingCompanyValue, setEditingCompanyValue] = useState("");
 
   useEffect(() => {
     const fetchSiteNames = async () => {
@@ -91,8 +119,10 @@ export default function ReportLogsPage() {
         created_at,
         user_id,
         status,
+        confirmed_at,
         daily_report_materials(
           id,
+          item_id,
           quantity,
           group_index,
           note,
@@ -114,6 +144,22 @@ export default function ReportLogsPage() {
     }
 
     let filtered = (data || []) as unknown as Report[];
+    setNow(Date.now());
+
+    // 修正の記録（だれが見られるかは DB 側で絞られる：操作の人の修正は閲覧以上、編集の人の修正は編集の人だけ）
+    const ids = filtered.map((r) => r.id);
+    const editMap: Record<string, ReportEdit[]> = {};
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data: editRows } = await supabase
+        .from("daily_report_edits")
+        .select("id, report_id, editor_name, editor_level, changes, edited_at")
+        .in("report_id", ids.slice(i, i + 200))
+        .order("edited_at", { ascending: true });
+      (editRows || []).forEach((e: any) => {
+        (editMap[e.report_id] ||= []).push(e as ReportEdit);
+      });
+    }
+    setEdits(editMap);
 
     // ユーザー名を一括取得
     const userIds = [...new Set(filtered.map((r) => r.user_id).filter(Boolean))];
@@ -146,15 +192,6 @@ export default function ReportLogsPage() {
   useEffect(() => {
     fetchReports();
   }, []);
-
-  // --- 会社名編集 ---
-  const handleSaveCompany = async (reportId: string) => {
-    const { error } = await supabase.rpc("update_report_company", { p_report_id: reportId, p_company: editingCompanyValue });
-    if (error) { alert(`会社名の保存に失敗しました: ${error.message}`); return; }
-    setEditingCompanyId(null);
-    setEditingCompanyValue("");
-    fetchReports();
-  };
 
   // --- Excel出力 ---
 
@@ -449,6 +486,17 @@ export default function ReportLogsPage() {
                       続きを入力
                     </button>
                   )}
+                  {(edits[report.id]?.length ?? 0) > 0 && (
+                    <span className="bg-orange-100 text-orange-700 text-xs px-2 py-0.5 rounded font-medium whitespace-nowrap">修正あり</span>
+                  )}
+                  {canEditReport(report) && (
+                    <button
+                      onClick={() => setEditingReport(report)}
+                      className="bg-blue-100 hover:bg-blue-200 text-blue-700 text-xs px-3 py-1.5 rounded font-bold whitespace-nowrap"
+                    >
+                      修正
+                    </button>
+                  )}
                   {canExport && (
                     <button
                       onClick={() => exportSingleReport(report)}
@@ -467,58 +515,7 @@ export default function ReportLogsPage() {
                     <div className="space-y-2">
                       <div>
                         <span className="text-xs text-gray-400 block">会社名</span>
-                        {canEditCompany && editingCompanyId === report.id ? (
-                          <div className="flex gap-1 items-center mt-1">
-                            <select
-                              value={editingCompanyValue}
-                              onChange={(e) => {
-                                if (e.target.value === "__new__") {
-                                  const name = prompt("新しい会社名を入力してください");
-                                  if (name && name.trim()) {
-                                    const trimmed = name.trim();
-                                    const exact = registeredCompanies.find((c) => c === trimmed);
-                                    if (exact) { setEditingCompanyValue(exact); }
-                                    else {
-                                      const similar = registeredCompanies.filter((c) =>
-                                        c.toLowerCase().includes(trimmed.toLowerCase()) || trimmed.toLowerCase().includes(c.toLowerCase())
-                                      );
-                                      if (similar.length > 0) {
-                                        if (!confirm(`類似の会社名があります:\n${similar.join("\n")}\n\nそのまま「${trimmed}」を新規登録しますか？`)) return;
-                                      } else {
-                                        if (!confirm(`「${trimmed}」を新しい会社名として登録しますか？`)) return;
-                                      }
-                                      setEditingCompanyValue(trimmed);
-                                      setRegisteredCompanies((prev) => [...prev, trimmed].sort());
-                                    }
-                                  }
-                                } else {
-                                  setEditingCompanyValue(e.target.value);
-                                }
-                              }}
-                              className="border rounded p-1 text-sm flex-1 min-w-0"
-                            >
-                              <option value="">選択してください</option>
-                              {registeredCompanies.map((c) => (
-                                <option key={c} value={c}>{c}</option>
-                              ))}
-                              <option value="__new__">＋ 新しい会社名を追加</option>
-                            </select>
-                            <button onClick={() => handleSaveCompany(report.id)}
-                              className="text-blue-500 text-xs shrink-0">保存</button>
-                            <button onClick={() => setEditingCompanyId(null)}
-                              className="text-gray-400 text-xs shrink-0">取消</button>
-                          </div>
-                        ) : (
-                          <span>
-                            {report.company_name || "未登録"}
-                            {canEditCompany && (
-                              <button
-                                onClick={() => { setEditingCompanyId(report.id); setEditingCompanyValue(report.company_name || ""); }}
-                                className="text-blue-500 text-xs ml-2"
-                              >編集</button>
-                            )}
-                          </span>
-                        )}
+                        <span>{report.company_name || "未登録"}</span>
                       </div>
                       <div>
                         <span className="text-xs text-gray-400 block">現場名</span>
@@ -541,9 +538,28 @@ export default function ReportLogsPage() {
                       <div>
                         <span className="text-xs text-gray-400 block">登録日時</span>
                         <span className="text-xs text-gray-500">
-                          {new Date(report.created_at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}
+                          {new Date(report.confirmed_at || report.created_at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}
                         </span>
                       </div>
+                      {!canEditAll && canEditReport(report) && (
+                        <div className="text-xs text-blue-600">
+                          {fmtDateTime(new Date(editDeadline(report)).toISOString())} まで修正できます
+                        </div>
+                      )}
+                      {(edits[report.id]?.length ?? 0) > 0 && (
+                        <div>
+                          <span className="text-xs text-gray-400 block">修正履歴</span>
+                          <ul className="text-xs space-y-0.5 mt-0.5">
+                            {edits[report.id].map((e) => (
+                              <li key={e.id} className="text-orange-700">
+                                {fmtDateTime(e.edited_at)}　{e.editor_name || "（名前なし）"} が修正
+                                {e.editor_level >= 3 && <span className="text-gray-400">（編集権限）</span>}
+                                {e.changes && <span className="text-gray-500">：{e.changes}</span>}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                     </div>
 
                     {/* 車両・作業員 */}
@@ -643,6 +659,16 @@ export default function ReportLogsPage() {
             );
           })}
         </div>
+      )}
+
+      {editingReport && (
+        <EditReportModal
+          report={editingReport}
+          companies={registeredCompanies}
+          siteNames={pastSiteNames}
+          onClose={() => setEditingReport(null)}
+          onSaved={() => { setEditingReport(null); fetchReports(); }}
+        />
       )}
     </div>
   );
