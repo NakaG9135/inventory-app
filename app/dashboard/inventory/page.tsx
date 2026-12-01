@@ -26,8 +26,27 @@ interface ManagerModal {
 }
 
 export default function InventoryPage() {
-  const { can } = usePermissions();
+  const { can, isSuperAdmin } = usePermissions();
   const canOperate = can("inventory", LEVEL_OPERATE);
+  const [lockBusyId, setLockBusyId] = useState<string | null>(null);
+
+  // 個数ロックの切り替え（社長のアカウントだけ。DB側でも社長以外は拒否される）
+  const toggleQuantityLock = async (item: any) => {
+    const next = !item.quantity_locked;
+    const label = `${item.type}　${item.maker}　${item.detail}`;
+    const message = next
+      ? `「${label}」の個数をロックしますか？\n\nロック中は、入出庫・材料確保・日報・在庫マスタのどこから操作しても在庫数は ${item.quantity}${item.unit || ""} のまま変わりません。`
+      : `「${label}」の個数ロックを解除しますか？\n\n解除すると、入出庫などで在庫数が変わるようになります。`;
+    if (!confirm(message)) return;
+    setLockBusyId(item.id);
+    const { error } = await supabase.from("inventory").update({ quantity_locked: next }).eq("id", item.id);
+    setLockBusyId(null);
+    if (error) {
+      alert("個数ロックの切り替えに失敗しました: " + error.message);
+      return;
+    }
+    fetchItems();
+  };
   const [items, setItems] = useState<any[]>([]);
   const [searchCategory, setSearchCategory] = useState("");
   const [searchManufacturer, setSearchManufacturer] = useState("");
@@ -467,6 +486,11 @@ export default function InventoryPage() {
                 {opItem?.type}　{opItem?.maker}　{opItem?.detail}
                 <span className="ml-2 text-gray-400 text-xs">（現在: {opItem?.quantity} {opItem?.unit}）</span>
               </div>
+              {opItem?.quantity_locked && (
+                <p className="mt-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded p-2">
+                  🔒 この商品は個数ロック中です。入庫・出庫・材料確保をしても在庫数は {opItem.quantity} {opItem.unit} のまま変わりません（入出庫の記録だけ残ります）。
+                </p>
+              )}
             </div>
 
             {/* 数量入力 */}
@@ -670,6 +694,7 @@ export default function InventoryPage() {
             <th className="border px-3 py-2 text-center whitespace-nowrap w-1">単位</th>
             <th className="border px-3 py-2 text-center whitespace-nowrap w-1">在庫数</th>
             {canOperate && <th className="border px-3 py-2 text-center w-1">操作</th>}
+            {isSuperAdmin && <th className="border px-3 py-2 text-center whitespace-nowrap w-1">個数ロック</th>}
           </tr>
         </thead>
         <tbody>
@@ -679,7 +704,10 @@ export default function InventoryPage() {
               <td className="border px-3 py-2 whitespace-nowrap">{item.maker}</td>
               <td className="border px-3 py-2 whitespace-nowrap">{item.detail}</td>
               <td className="border px-3 py-2 text-center whitespace-nowrap">{item.unit}</td>
-              <td className="border px-3 py-2 text-center font-bold whitespace-nowrap">{item.quantity}</td>
+              <td className="border px-3 py-2 text-center font-bold whitespace-nowrap">
+                {item.quantity}
+                {item.quantity_locked && <span title="個数ロック中（在庫数は変わりません）" className="ml-1">🔒</span>}
+              </td>
               {canOperate && (
               <td className="border px-3 py-2 text-center w-1">
                 <button
@@ -687,6 +715,21 @@ export default function InventoryPage() {
                   className="bg-blue-500 hover:bg-blue-600 text-white px-3 py-1.5 rounded text-sm font-bold whitespace-nowrap"
                 >
                   入出庫
+                </button>
+              </td>
+              )}
+              {isSuperAdmin && (
+              <td className="border px-3 py-2 text-center w-1">
+                <button
+                  onClick={() => toggleQuantityLock(item)}
+                  disabled={lockBusyId === item.id}
+                  className={`px-3 py-1.5 rounded text-sm font-bold whitespace-nowrap disabled:opacity-40 ${
+                    item.quantity_locked
+                      ? "bg-amber-500 hover:bg-amber-600 text-white"
+                      : "bg-white hover:bg-gray-100 text-gray-700 border border-gray-300"
+                  }`}
+                >
+                  {item.quantity_locked ? "🔒 解除する" : "ロックする"}
                 </button>
               </td>
               )}
