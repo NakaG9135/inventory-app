@@ -37,7 +37,7 @@ export default function InventoryPage() {
     const next = !item.quantity_locked;
     const label = `${item.type}　${item.maker}　${item.detail}`;
     const message = next
-      ? `「${label}」の個数をロックしますか？\n\nロック中は入出庫・材料確保ができなくなり、日報や在庫マスタから操作しても在庫数は ${item.quantity}${item.unit || ""} のまま変わりません。`
+      ? `「${label}」の個数をロックしますか？\n\nロック中は入出庫・材料確保ができなくなり、日報や商品マスタから操作しても在庫数は ${item.quantity}${item.unit || ""} のまま変わりません。`
       : `「${label}」の個数ロックを解除しますか？\n\n解除すると、入出庫ができるようになり、在庫数も変わるようになります。`;
     if (!confirm(message)) return;
     setLockBusyId(item.id);

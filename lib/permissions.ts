@@ -77,7 +77,7 @@ export const PAGES: PageDef[] = [
   { key: "operation_logs", label: "操作ログ", href: "/dashboard/operation-logs",
     levels: { view: "操作ログを見る", operate: "閲覧と同じ", edit: "閲覧と同じ" } },
   { key: "inventory_lock", label: "在庫の個数ロック", href: "/dashboard/inventory", featureOnly: true,
-    levels: { view: "なし（🔒 は全員に見えます）", operate: "在庫一覧で個数ロック・解除", edit: "操作と同じ" } },
+    levels: { view: "なし（🔒 は全員に見えます）", operate: "在庫一覧・商品マスタ編集で個数ロック・解除", edit: "操作と同じ" } },
 ];
 
 // 社長だけが他の人に許可できるページ（社長以外は変更不可）
