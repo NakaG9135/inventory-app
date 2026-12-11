@@ -25,12 +25,15 @@ import {
   addItem,
   blankGroup,
   changeSection,
+  cloneGroup,
   commitMaterial,
   fillUnit,
+  moveGroup,
   moveItem,
   removeItem,
   renumber,
   reprice,
+  stepGroup,
   stepItem,
   syncLinkedQty,
 } from "@/lib/quote/edit";
@@ -279,6 +282,21 @@ export default function QuoteBuilderPage() {
   // 行をドラッグで動かしている時：動かしている行と、落とす位置（どの行の上か下か）
   const [drag, setDrag] = useState<{ gid: string; id: string; section: Section } | null>(null);
   const [dropAt, setDropAt] = useState<{ id: string; below: boolean } | null>(null);
+  // 工事区分をドラッグで動かしている時：動かしている工事区分と、落とす位置
+  const [dragGroup, setDragGroup] = useState<string | null>(null);
+  const [groupDropAt, setGroupDropAt] = useState<{ id: string; below: boolean } | null>(null);
+
+  // 他の見積りから工事区分をコピー
+  const [showCopy, setShowCopy] = useState(false);
+  const [copySearch, setCopySearch] = useState("");
+  const [copyFrom, setCopyFrom] = useState<QuoteCaseInfo | null>(null);
+  const [copyGroups, setCopyGroups] = useState<QuoteGroup[] | null>(null);
+  const [copySel, setCopySel] = useState<string[]>([]);
+  const [copyLoading, setCopyLoading] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  const [copyReprice, setCopyReprice] = useState(true);
+  const [copyAfter, setCopyAfter] = useState<string>("end"); // end＝最後に、それ以外＝その工事区分のidの後に
+  const [copyMsg, setCopyMsg] = useState<string | null>(null);
 
   useEffect(() => {
     setCover((c) => ({ ...c, companyLines: loadCompanyLines() }));
@@ -594,6 +612,62 @@ export default function QuoteBuilderPage() {
     if (g.items.some((i) => !isBlankItem(i)) && !confirm(`「${g.no}. ${g.name || "（名称なし）"}」を内訳から削除しますか？`)) return;
     setGroups((gs) => renumber(gs.filter((x) => x.id !== g.id)));
   };
+
+  // 工事区分をすぐ下に複製する
+  const duplicateGroup = (g: QuoteGroup) => {
+    const copy = cloneGroup(g, { index, staleDays: settings.staleDays, repriceAll: false });
+    setGroups((gs) => {
+      const out = [...gs];
+      out.splice(gs.findIndex((x) => x.id === g.id) + 1, 0, copy);
+      return renumber(out);
+    });
+  };
+
+  // 他の見積りを読んで、その工事区分を選べるようにする
+  const pickCopySource = async (info: QuoteCaseInfo) => {
+    if (!info.id) return;
+    setCopyFrom(info);
+    setCopyGroups(null);
+    setCopySel([]);
+    setCopyError(null);
+    setCopyMsg(null);
+    setCopyLoading(true);
+    try {
+      const [c, editor] = await Promise.all([fetchCase(info.id), fetchCaseEditor(info.id)]);
+      setCopyGroups(openQuote(c, editor).groups);
+    } catch (e) {
+      setCopyError(`見積りを読めませんでした: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setCopyLoading(false);
+    }
+  };
+
+  const pasteCopyGroups = () => {
+    if (!copyGroups) return;
+    const picked = copyGroups.filter((g) => copySel.includes(g.id));
+    if (picked.length === 0) return;
+    const clones = picked.map((g) => cloneGroup(g, { index, staleDays: settings.staleDays, repriceAll: copyReprice }));
+    setGroups((gs) => {
+      const at = copyAfter === "end" ? gs.length : gs.findIndex((x) => x.id === copyAfter) + 1;
+      const out = [...gs];
+      out.splice(at <= 0 && copyAfter !== "end" ? gs.length : at, 0, ...clones);
+      return renumber(out);
+    });
+    setCopySel([]);
+    setCopyMsg(`「${picked.map((g) => g.name || "（名称なし）").join("」「")}」を貼り付けました。`);
+    setTimeout(() => document.getElementById(`quote-group-${clones[0].id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+  };
+
+  const copyCandidates = useMemo(() => {
+    const words = copySearch.normalize("NFKC").toLowerCase().split(/\s+/).filter(Boolean);
+    return (caseInfos ?? [])
+      .filter((c) => c.id)
+      .filter((c) => {
+        const text = `${c.title} ${c.client} ${c.quoteDate ?? ""} ${c.note}`.normalize("NFKC").toLowerCase();
+        return words.every((w) => text.includes(w));
+      })
+      .sort((a, b) => (b.quoteDate ?? "").localeCompare(a.quoteDate ?? ""));
+  }, [caseInfos, copySearch]);
 
   const setItemPrice = (gid: string, item: QuoteItem, value: string) => {
     const v = value.replace(/[,，¥￥\s]/g, "");
@@ -1116,6 +1190,8 @@ export default function QuoteBuilderPage() {
             </p>
             <p className="text-xs text-gray-500 mb-3">
               行の順番は、左の ⠿ をドラッグするか ▲▼ で、同じ区分（材料費・労務費・その他）の中で入れ替えられます。Excelの内訳もこの順番で出ます。
+              工事区分の順番は、工事区分名の左の ⠿ をドラッグするか ▲▼ で入れ替えられます（番号は付け直し、見積書の行の順番も変わります）。
+              いちばん下の「他の見積りから工事区分をコピー」で、保存した見積りの工事区分を中身ごと貼り付けられます。
             </p>
             <p className="text-xs text-gray-500 mb-3">
               材料費の行は、区分の下で「新品売りつけ・中古売りつけ・新品リース・中古リース」を選べます。選ぶと材料単価の同じ区分の単価（なければ区分なしの単価）を当て、保存した時は材料単価にもその区分で登録します。
@@ -1128,8 +1204,69 @@ export default function QuoteBuilderPage() {
             {groups.map((g, gi) => {
               const calc = calcs[gi];
               return (
-                <div key={g.id} className="mb-6">
+                <div
+                  key={g.id}
+                  id={`quote-group-${g.id}`}
+                  className={
+                    "mb-6 scroll-mt-4" +
+                    (dragGroup === g.id ? " opacity-40" : "") +
+                    (groupDropAt?.id === g.id && dragGroup && dragGroup !== g.id
+                      ? groupDropAt.below ? " border-b-4 border-b-blue-600 pb-2" : " border-t-4 border-t-blue-600 pt-2"
+                      : "")
+                  }
+                  onDragOver={(e) => {
+                    if (!dragGroup) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    const below = dropBelow(e);
+                    if (groupDropAt?.id !== g.id || groupDropAt.below !== below) setGroupDropAt({ id: g.id, below });
+                  }}
+                  onDrop={(e) => {
+                    if (!dragGroup) return;
+                    e.preventDefault();
+                    const below = dropBelow(e);
+                    setGroups((gs) => moveGroup(gs, dragGroup, g.id, below));
+                    setDragGroup(null);
+                    setGroupDropAt(null);
+                  }}
+                >
                   <div className="flex items-center gap-2 mb-1 flex-wrap">
+                    <span
+                      draggable
+                      title="ドラッグして工事区分の順番を入れ替え"
+                      className="cursor-grab active:cursor-grabbing select-none px-1 text-gray-400 hover:text-gray-700"
+                      onDragStart={(e) => {
+                        e.dataTransfer.effectAllowed = "move";
+                        e.dataTransfer.setData("text/plain", g.id);
+                        const box = e.currentTarget.closest(`#quote-group-${g.id}`);
+                        if (box) e.dataTransfer.setDragImage(box, 10, 10);
+                        setDragGroup(g.id);
+                      }}
+                      onDragEnd={() => {
+                        setDragGroup(null);
+                        setGroupDropAt(null);
+                      }}
+                    >
+                      ⠿
+                    </span>
+                    <button
+                      type="button"
+                      className="px-1 text-xs border rounded text-gray-600 hover:text-blue-700 disabled:text-gray-200"
+                      title="工事区分を1つ上へ"
+                      disabled={gi === 0}
+                      onClick={() => setGroups((gs) => stepGroup(gs, g.id, -1))}
+                    >
+                      ▲
+                    </button>
+                    <button
+                      type="button"
+                      className="px-1 text-xs border rounded text-gray-600 hover:text-blue-700 disabled:text-gray-200"
+                      title="工事区分を1つ下へ"
+                      disabled={gi === groups.length - 1}
+                      onClick={() => setGroups((gs) => stepGroup(gs, g.id, 1))}
+                    >
+                      ▼
+                    </button>
                     <span className="font-bold">{g.no}.</span>
                     <input
                       className={`${input} font-bold min-w-[16rem]`}
@@ -1138,7 +1275,10 @@ export default function QuoteBuilderPage() {
                       onChange={(e) => setGroups((gs) => gs.map((x) => (x.id === g.id ? { ...x, name: e.target.value } : x)))}
                     />
                     <span className="text-sm text-gray-600">計 {yen(calc.total)}</span>
-                    <button type="button" className="text-xs text-red-600 hover:underline ml-auto" onClick={() => removeGroup(g)}>
+                    <button type="button" className="text-xs text-blue-600 hover:underline ml-auto" onClick={() => duplicateGroup(g)}>
+                      この工事区分を複製
+                    </button>
+                    <button type="button" className="text-xs text-red-600 hover:underline" onClick={() => removeGroup(g)}>
                       この工事区分を削除
                     </button>
                   </div>
@@ -1443,6 +1583,129 @@ export default function QuoteBuilderPage() {
             >
               ＋ 工事区分を追加
             </button>
+            <button
+              type="button"
+              className="ml-2 text-sm border rounded px-3 py-1 hover:bg-gray-50"
+              onClick={() => {
+                setShowCopy((v) => !v);
+                setCopyMsg(null);
+              }}
+            >
+              ＋ 他の見積りから工事区分をコピー
+            </button>
+            {showCopy && (
+              <div className="mt-3 border rounded-lg p-3 bg-gray-50">
+                <div className="flex items-center mb-2">
+                  <h3 className="font-bold text-sm">他の見積りから工事区分をコピー</h3>
+                  <button type="button" className="ml-auto text-xs text-gray-600 hover:underline" onClick={() => setShowCopy(false)}>
+                    閉じる
+                  </button>
+                </div>
+                {!canCases ? (
+                  <p className="text-xs text-gray-600">見積り事例を見る権限がないため使えません。</p>
+                ) : (
+                  <>
+                    <p className="text-xs text-gray-600 mb-2">
+                      ① コピー元の見積りを選ぶ → ② コピーしたい工事区分にチェック → ③「貼り付け」。工事区分の中の行・※の注意書き・摘要ごとコピーします。
+                    </p>
+                    {casesError && <p className="text-xs text-red-600 mb-2">{casesError}</p>}
+                    {caseInfos === null && !casesError && <p className="text-xs text-gray-500">見積り事例を読み込み中...</p>}
+                    {caseInfos !== null && (
+                      <div className="mb-3">
+                        <input
+                          className={`${input} w-full max-w-md mb-1`}
+                          placeholder="件名・宛先・見積日で探す（例：ハウス 2026）"
+                          value={copySearch}
+                          onChange={(e) => setCopySearch(e.target.value)}
+                        />
+                        <div className="max-h-56 overflow-y-auto border rounded bg-white">
+                          {copyCandidates.length === 0 && <p className="text-xs text-gray-500 p-2">見つかりません</p>}
+                          {copyCandidates.map((c) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              className={`block w-full text-left px-2 py-1 text-sm border-b last:border-b-0 hover:bg-blue-50 ${copyFrom?.id === c.id ? "bg-blue-100" : ""}`}
+                              onClick={() => pickCopySource(c)}
+                            >
+                              <span className="text-gray-500 text-xs mr-2">{c.quoteDate ?? "日付なし"}</span>
+                              {c.title || "（件名なし）"}
+                              {c.client && <span className="text-gray-500 text-xs ml-2">{c.client}</span>}
+                              {opened?.id === c.id && <span className="text-xs text-orange-700 ml-2">（いま開いている見積り）</span>}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {copyLoading && <p className="text-xs text-gray-500">読み込み中...</p>}
+                    {copyError && <p className="text-xs text-red-600">{copyError}</p>}
+                    {copyFrom && copyGroups && (
+                      <div>
+                        <p className="text-sm font-bold mb-1">
+                          「{copyFrom.title || "（件名なし）"}」の工事区分
+                        </p>
+                        {copyGroups.length === 0 && <p className="text-xs text-gray-500">工事区分がありません</p>}
+                        <ul className="mb-2 bg-white border rounded">
+                          {copyGroups.map((cg) => {
+                            const c = calcGroup(cg, settings);
+                            const names = cg.items.filter((i) => !i.auto && i.name.trim()).map((i) => i.name);
+                            return (
+                              <li key={cg.id} className="border-b last:border-b-0">
+                                <label className="flex items-start gap-2 px-2 py-1 cursor-pointer hover:bg-blue-50">
+                                  <input
+                                    type="checkbox"
+                                    className="mt-1"
+                                    checked={copySel.includes(cg.id)}
+                                    onChange={(e) =>
+                                      setCopySel((sel) => (e.target.checked ? [...sel, cg.id] : sel.filter((x) => x !== cg.id)))
+                                    }
+                                  />
+                                  <span className="text-sm">
+                                    <span className="font-bold">
+                                      {cg.no}. {cg.name || "（名称なし）"}
+                                    </span>
+                                    <span className="text-gray-600 ml-2">計 {yen(c.total)}</span>
+                                    <span className="block text-xs text-gray-500">
+                                      {names.length}行：{names.slice(0, 6).join("、")}
+                                      {names.length > 6 ? " ほか" : ""}
+                                    </span>
+                                  </span>
+                                </label>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                        <div className="flex items-center gap-3 flex-wrap text-sm">
+                          <label className="flex items-center gap-1">
+                            貼り付ける場所
+                            <select className={`${input}`} value={copyAfter} onChange={(e) => setCopyAfter(e.target.value)}>
+                              <option value="end">いちばん最後</option>
+                              {groups.map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.no}. {g.name || "（名称なし）"} の後
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="flex items-center gap-1 text-xs">
+                            <input type="checkbox" checked={copyReprice} onChange={(e) => setCopyReprice(e.target.checked)} />
+                            単価は単価表の最新にする（単価表にない品目・手入力の単価はコピー元のまま）
+                          </label>
+                          <button
+                            type="button"
+                            className="bg-blue-600 text-white rounded px-3 py-1 text-sm disabled:opacity-40"
+                            disabled={copySel.length === 0}
+                            onClick={pasteCopyGroups}
+                          >
+                            選んだ工事区分を貼り付け（{copySel.length}件）
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {copyMsg && <p className="text-xs text-green-700 mt-2">{copyMsg} 順番は各工事区分の ⠿ か ▲▼ で入れ替えられます。</p>}
+                  </>
+                )}
+              </div>
+            )}
           </section>
 
           {/* 4. 表紙の経費 */}
