@@ -16,12 +16,34 @@ interface Item {
   quantity_locked?: boolean;
 }
 
-const LOCK_NOTE = "この商品は個数ロック中のため、数量は変えられません（解除は在庫一覧から、個数ロックの権限がある人が行えます）";
+const LOCK_NOTE = "この商品は個数ロック中のため、数量は変えられません（解除は在庫一覧か商品マスタ編集で、個数ロックの権限がある人が行えます）";
 
 export default function MasterPage() {
   const { can } = usePermissions();
   const canOperate = can("master", LEVEL_OPERATE);
   const canEdit = can("master", LEVEL_EDIT);
+  // 権限管理の「在庫の個数ロック」が操作以上の人だけ（初期値は社長だけ）
+  const canLock = can("inventory_lock", LEVEL_OPERATE);
+  const [lockBusyId, setLockBusyId] = useState<string | null>(null);
+
+  // 個数ロックの切り替え（DB側でも権限のない人は拒否される）
+  const toggleQuantityLock = async (item: Item) => {
+    const next = !item.quantity_locked;
+    const label = `${item.type}　${item.maker}　${item.detail}`;
+    const message = next
+      ? `「${label}」の個数をロックしますか？\n\nロック中は入出庫・材料確保ができなくなり、日報や商品マスタから操作しても在庫数は ${item.quantity}${item.unit || ""} のまま変わりません。`
+      : `「${label}」の個数ロックを解除しますか？\n\n解除すると、入出庫ができるようになり、在庫数も変わるようになります。`;
+    if (!confirm(message)) return;
+    setLockBusyId(item.id);
+    const { error } = await supabase.from("inventory").update({ quantity_locked: next }).eq("id", item.id);
+    setLockBusyId(null);
+    if (error) {
+      alert("個数ロックの切り替えに失敗しました: " + error.message);
+      return;
+    }
+    if (editingId === item.id) setEditingId(null);
+    fetchItems();
+  };
   const [items, setItems] = useState<Item[]>([]);
   const [form, setForm] = useState({ type: "", maker: "", detail: "", unit: "", quantity: 0 });
   const [loading, setLoading] = useState(false);
@@ -154,7 +176,7 @@ export default function MasterPage() {
   // 削除
   const deleteItem = async (id: string) => {
     if (items.find((i) => i.id === id)?.quantity_locked) {
-      alert("個数ロック中の商品は削除できません。先に在庫一覧でロックを解除してください。");
+      alert("個数ロック中の商品は削除できません。先にロックを解除してください。");
       return;
     }
     if (!confirm("本当に削除しますか？")) return;
@@ -533,6 +555,7 @@ export default function MasterPage() {
             <th className="border px-3 py-2 text-center whitespace-nowrap w-1">単位</th>
             <th className="border px-3 py-2 text-center whitespace-nowrap w-1">数量</th>
             {canEdit && <th className="border px-3 py-2 text-center w-36">操作</th>}
+            {canLock && <th className="border px-3 py-2 text-center whitespace-nowrap w-1">個数ロック</th>}
           </tr>
         </thead>
         <tbody>
@@ -568,6 +591,21 @@ export default function MasterPage() {
                   <button onClick={() => setEditingId(null)}
                     className="bg-gray-400 hover:bg-gray-500 text-white px-2 py-1 rounded text-xs">取消</button>
                 </td>
+                {canLock && (
+                <td className="border px-2 py-1 text-center w-1">
+                  <button
+                    onClick={() => toggleQuantityLock(item)}
+                    disabled={lockBusyId === item.id}
+                    className={`px-2 py-1 rounded text-xs font-bold whitespace-nowrap disabled:opacity-40 ${
+                      item.quantity_locked
+                        ? "bg-amber-500 hover:bg-amber-600 text-white"
+                        : "bg-white hover:bg-gray-100 text-gray-700 border border-gray-300"
+                    }`}
+                  >
+                    {item.quantity_locked ? "🔒 解除する" : "ロックする"}
+                  </button>
+                </td>
+                )}
               </tr>
             ) : (
               <tr key={item.id} className="hover:bg-gray-50">
@@ -587,6 +625,21 @@ export default function MasterPage() {
                     disabled={!!item.quantity_locked}
                     title={item.quantity_locked ? "個数ロック中の商品は削除できません" : undefined}
                     className="bg-red-500 hover:bg-red-600 text-white px-2 py-1 rounded text-xs disabled:opacity-40 disabled:cursor-not-allowed">削除</button>
+                </td>
+                )}
+                {canLock && (
+                <td className="border px-2 py-1 text-center w-1">
+                  <button
+                    onClick={() => toggleQuantityLock(item)}
+                    disabled={lockBusyId === item.id}
+                    className={`px-2 py-1 rounded text-xs font-bold whitespace-nowrap disabled:opacity-40 ${
+                      item.quantity_locked
+                        ? "bg-amber-500 hover:bg-amber-600 text-white"
+                        : "bg-white hover:bg-gray-100 text-gray-700 border border-gray-300"
+                    }`}
+                  >
+                    {item.quantity_locked ? "🔒 解除する" : "ロックする"}
+                  </button>
                 </td>
                 )}
               </tr>
